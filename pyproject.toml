@@ -3,17 +3,24 @@ requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "Per-FedAvg-PG"
-version = "0.1.0"
-description = "Experiments for Personalized Federated Reinforcement Learning via Model-Agnostic Meta-Learning: Convergence of Exact and Hessian-Free Meta-Policy Gradients."
+name = "per-fedavg-pg"
+version = "1.0.0"
+description = "Personalized federated policy gradient with a meta-learned initialization: code and experiments"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = { text = "MIT" }
-authors = [{ name = "Ali Beikmohammadi" }]
-dependencies = ["numpy>=1.24", "matplotlib>=3.6"]
+authors = [{ name = "Ali Beikmohammadi" }, { name = "Sarit Khirirat" }, { name = "Sindri Magnússon" }]
+dependencies = ["numpy>=1.24", "matplotlib>=3.7"]
+
+[project.optional-dependencies]
+compiler = ["ziglang"]
 
 [project.urls]
-Homepage = "https://github.com/AliBeikmohammadi/Per-FedAvg-PG"
+Paper = "https://arxiv.org/abs/2609.22833"
+Repository = "https://github.com/AliBeikmohammadi/Per-FedAvg-PG"
 
 [tool.setuptools]
 packages = ["per_fedavg_pg"]
+
+[tool.setuptools.package-data]
+per_fedavg_pg = ["*.c"]

@@ -1,243 +1,194 @@
-"""Generate all experiment figures from results/*.npz into figures/ (PDF + PNG).
+"""Figures from the result files (no simulation).
 
-Run: python make_figures.py
+    python scripts/make_figures.py [--results FOLDER] [--out FOLDER]
+
+Every figure is written as PDF and PNG.
 """
-import os
+import argparse
+import json
+import logging
+from pathlib import Path
+
+import matplotlib as mpl
 import numpy as np
-import matplotlib
-matplotlib.use('Agg')
-import matplotlib.pyplot as plt
-from matplotlib.ticker import FuncFormatter
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-RES = os.path.join(HERE, '..', 'results')
-FIG = os.path.join(HERE, '..', 'figures')
-os.makedirs(FIG, exist_ok=True)
+mpl.use('Agg')
+logging.getLogger('fontTools').setLevel(logging.ERROR)
+import matplotlib.pyplot as plt                                                 # noqa: E402
 
-# Colorblind-safe palette (Wong 2011)
-BLUE, ORANGE, GREEN, RED, PURPLE, GRAY = (
-    '#0072B2', '#E69F00', '#009E73', '#D55E00', '#CC79A7', '#7f7f7f')
-COL = {'exact': BLUE, 'fo': ORANGE, 'fedavg': GREEN}
+ROOT = Path(__file__).resolve().parent.parent
+parser = argparse.ArgumentParser()
+parser.add_argument('--results', type=Path, default=ROOT / 'results')
+parser.add_argument('--out', type=Path, default=ROOT / 'figures')
+options = parser.parse_args()
+
+EXACT, FIRST, FEDAVG, INK, MUTED, GRID = '#0072B2', '#D98200', '#009E73', '#222222', '#606060', '#E4E4E4'
+BLUES, OCHRES = ['#8FBCE0', '#3F87C5', '#0B3C73'], ['#F2C177', '#DE8F1F', '#8F5400']                        # light to dark
+STYLE = {'exact': (EXACT, 'o', '-', 'exact'), 'lvc': (BLUES[2], 'D', '-', 'exact (LVC)'), 'fo': (FIRST, '^', '-', 'first-order'),
+         'fedavg': (FEDAVG, 's', '-', 'FedAvg-PG')}
+mpl.rcParams.update({
+    'font.family': 'cmr10', 'mathtext.fontset': 'cm', 'axes.formatter.use_mathtext': True, 'font.size': 8, 'axes.labelsize': 8, 'axes.titlesize': 8,
+    'xtick.labelsize': 7, 'ytick.labelsize': 7, 'legend.fontsize': 7, 'axes.edgecolor': MUTED, 'axes.linewidth': 0.6, 'text.color': INK,
+    'axes.labelcolor': INK, 'xtick.color': MUTED, 'ytick.color': MUTED, 'xtick.major.width': 0.6, 'ytick.major.width': 0.6, 'xtick.major.size': 2.5,
+    'ytick.major.size': 2.5, 'axes.spines.top': False, 'axes.spines.right': False, 'pdf.fonttype': 42, 'savefig.dpi': 300, 'legend.frameon': False,
+    'legend.handlelength': 1.6, 'legend.borderaxespad': 0.1, 'legend.labelspacing': 0.25, 'axes.labelpad': 2.5})
 
 
-COLW  = 241.147 / 72.27      # 3.337 in : one column of the two-column body
-TEXTW = 506.295 / 72.27      # 7.006 in : single-column appendix
-
-W_MAIN = 0.49 * COLW         # 1.635 in : two panels side by side in one column
-W_APPX = 0.62 * TEXTW        # 4.344 in : single panel, single-column appendix
-W_WIDE = 0.92 * TEXTW        # 6.445 in : three-panel rollout figure
+def load(name):
+    return np.load(options.results / f'{name}.npz')
 
 
-SERIF = ['Linux Libertine O', 'Libertinus Serif', 'Linux Libertine',
-         'STIX Two Text', 'STIXGeneral', 'DejaVu Serif']
+def error(x):
+    return np.std(x, axis=0, ddof=1) / np.sqrt(len(x))
 
-BASE = {
-    'font.family': 'serif', 'font.serif': SERIF, 'mathtext.fontset': 'stix',
-    'axes.spines.top': False, 'axes.spines.right': False, 'legend.frameon': False,
-    'figure.dpi': 150, 'savefig.dpi': 600,
-    'pdf.fonttype': 42, 'ps.fonttype': 42,
-    'figure.constrained_layout.use': True,
-    'figure.constrained_layout.h_pad': 0.008,
-    'figure.constrained_layout.w_pad': 0.008,
-    'savefig.bbox': None,        
-}
 
-def style(pt, compact=False):
-    plt.rcParams.update(BASE)
-    plt.rcParams.update({
-        'font.size': pt, 'axes.labelsize': pt, 'axes.titlesize': pt,
-        'legend.fontsize': pt - 0.5,
-        'xtick.labelsize': pt - 0.5, 'ytick.labelsize': pt - 0.5,
-        'axes.linewidth':   0.5 if compact else 0.8,
-        'lines.linewidth':  1.1 if compact else 1.8,
-        'lines.markersize': 2.6 if compact else 5.0,
-        'xtick.major.width': 0.5 if compact else 0.8,
-        'ytick.major.width': 0.5 if compact else 0.8,
-        'xtick.major.size':  2.0 if compact else 3.0,
-        'ytick.major.size':  2.0 if compact else 3.0,
-        'xtick.major.pad':   1.5 if compact else 3.0,
-        'ytick.major.pad':   1.5 if compact else 3.0,
-        'axes.labelpad':     1.5 if compact else 4.0,
-        'legend.handlelength':   1.3 if compact else 2.0,
-        'legend.handletextpad':  0.4 if compact else 0.8,
-        'legend.labelspacing':   0.22 if compact else 0.5,
-        'legend.borderaxespad':  0.15 if compact else 0.5,
-    })
+def panel(ax, title, x, y):
+    ax.set_title(title, loc='left', pad=4)
+    ax.set_xlabel(x)
+    ax.set_ylabel(y)
+    ax.grid(axis='y', color=GRID, lw=0.5)
+    ax.set_axisbelow(True)
 
-def main_style():      style(7.5, compact=True)    
-def appendix_style():  style(9.0, compact=False)   
 
-def _save(fig, name):
-    for ext in ('.pdf', '.png'):
-        fig.savefig(os.path.join(FIG, name + ext))
+def log_axis(axis, ticks, labels=None):
+    axis.set_ticks(ticks)
+    axis.set_ticklabels(labels or [f'{t:g}' for t in ticks])
+    axis.minorticks_off()
+
+
+def save(fig, name):
+    for suffix in ('pdf', 'png'):
+        fig.savefig(options.out / f'{name}.{suffix}', metadata={'CreationDate': None} if suffix == 'pdf' else None)   # no date, so that the files are reproducible
     plt.close(fig)
-
-_kfmt = FuncFormatter(lambda v, _: '0' if v == 0 else
-                      (f'{v/1000:g}k' if v >= 1000 else f'{v:g}'))
+    print(f'wrote {name}')
 
 
+# ---------------------------------------------------------------------------------------------
 
-def _band(ax, x, Y, color, label, ls='-'):
-    m, s = Y.mean(0), Y.std(0)
-    ax.plot(x, m, color=color, ls=ls, label=label)
-    ax.fill_between(x, m - s, m + s, color=color, alpha=0.15, lw=0)
-
-
-def fig_e1():
-    main_style()
-    d = np.load(os.path.join(RES, 'e1e2.npz'), allow_pickle=True)
-    fig, ax = plt.subplots(figsize=(W_MAIN, W_MAIN / 1.28))
-    x = d['exact/per_agent_traj']
-    _band(ax, x, d['exact/Fpost'], COL['exact'], 'exact')
-    ax.plot(x, d['exact/fpre'].mean(0), color=COL['exact'], ls='--', lw=1.0)#label='exact, before adaptation'
-    _band(ax, d['fo/per_agent_traj'], d['fo/Fpost'], COL['fo'], 'first-order')
-    _band(ax, d['fedavg/per_agent_traj'], d['fedavg/Fpost'], COL['fedavg'], 'FedAvg-PG')
-    if 'random_floor' in d.files:
-        ax.axhline(float(d['random_floor'][0]), ls=':', color=GRAY, lw=0.9) #label='random policy'
-    ax.set_xticks([0, 4000, 8000, 12000])
-    ax.set_xlabel('per-agent trajectories')
-    ax.set_ylabel('expected return')
-    ax.legend(loc='upper left', bbox_to_anchor=(0.0, 1.02), borderaxespad=0.0)
-    ax.xaxis.set_major_formatter(_kfmt)   # e1
-    _save(fig, 'fig_e1_personalization')
-
-
-def fig_e3():
-    main_style()
-    d = np.load(os.path.join(RES, 'e3.npz'), allow_pickle=True)
-    a = d['alphas']
-    fig, ax = plt.subplots(figsize=(W_MAIN, W_MAIN / 1.28))
-    for v, lab in [('exact', 'exact'), ('fo', 'first-order'), ('fedavg', 'FedAvg-PG')]:
-        ax.errorbar(a, d[f'{v}/F_mean'], yerr=d[f'{v}/F_std'], fmt='o-',
-                    color=COL[v], capsize=1.6, elinewidth=0.7, label=lab)
-    ax.set_xticks([0, 1, 2, 3]) 
-    ax.set_xlabel(r'adaptation step size $\alpha$')
-    ax.set_ylabel(r'final return $F$')
-    ax.legend(loc='upper left', bbox_to_anchor=(0.0, 1.02), borderaxespad=0.0)
-    _save(fig, 'fig_e3_alpha')
-
-
-def fig_e4():
-    main_style()
-    d = np.load(os.path.join(RES, 'e4.npz'), allow_pickle=True)
-    mh = d['m_h']
-    fig, ax = plt.subplots(figsize=(W_MAIN, W_MAIN / 1.28))
-    rng = np.random.default_rng(0)
-    med = []
-    for x in mh:
-        v = d[f'mh{int(x)}/vals']
-        jit = x * (1 + 0.06 * rng.standard_normal(len(v)))     # multiplicative jitter on log-x
-        ax.scatter(jit, v, s=4.5, color=BLUE, alpha=0.35, lw=0, zorder=2)
-        med.append(np.median(v))
-    ax.plot(mh, med, 'D-', color=BLUE, zorder=3, label='exact (median)')
-    ax.axhline(d['fedavg_mean'][0], ls='--', color=COL['fedavg'], lw=1.0, label='FedAvg-PG')
-    ax.set_xscale('log')
-    ax.set_xlabel(r'curvature batch $m_{\mathrm{h}}$')
-    ax.set_ylabel('post-adapt. return')
-    ax.legend(loc='upper left', bbox_to_anchor=(0.0, 1.02), borderaxespad=0.0)
-    _save(fig, 'fig_e4_curvature')
+def theory():
+    """Bias of the estimate, training without sampling noise, local steps and server step size."""
+    fig, ax = plt.subplots(1, 4, figsize=(6.5, 1.8))
+    # (a) bias against the inner batch, at a trained policy
+    r = load('inner_bias')
+    m, mean = r['m'], r['X'].mean(3)                                            # training x alpha x batch x statistic
+    relative = np.sqrt(np.maximum(mean[..., :2], 1e-12) / mean[..., 2:])[-1]
+    panel(ax[0], '(a) Bias of the estimate', r'inner batch $m_{\mathrm{in}}$', 'relative bias')
+    for j, c in ((1, OCHRES[0]), (0, FIRST)):
+        ax[0].plot(m, relative[j, :, 1], color=c, marker='^', ms=3, mew=0, lw=1.3, label=rf"first-order, $\alpha={r['alpha'][j]:g}$")
+    for j, c in ((1, BLUES[0]), (0, EXACT)):
+        ax[0].plot(m, relative[j, :, 0], color=c, marker='o', ms=2.8, mew=0, lw=1.3, label=rf"exact, $\alpha={r['alpha'][j]:g}$")
+    x, start = np.array([m[-4], m[-1]], float), 0.4 * relative[0, -4, 0]
+    ax[0].plot(x, start * x[0] / x, color=MUTED, lw=0.9, ls=':')
+    ax[0].text(x[0] * 1.5, start * 0.33, r'$m_{\mathrm{in}}^{-1}$', color=MUTED, fontsize=7, ha='right', va='center')
+    ax[0].set_xscale('log'), ax[0].set_yscale('log'), ax[0].set_ylim(4e-5, 3)
+    log_axis(ax[0].xaxis, [1, 10, 100]), ax[0].minorticks_off()
+    ax[0].legend(loc='lower left', fontsize=6)
+    # (b) training without sampling noise
+    r = load('stationarity')
+    panel(ax[1], '(b) No sampling noise', 'rounds', r'$\Vert\nabla F(\theta^k)\Vert$')
+    rules, alphas = list(r['rules']), list(r['alpha'])
+    for rule, colours, marker, name in (('fo', OCHRES, '^', 'first-order'), ('exact', BLUES, 'o', 'exact')):
+        for a, c in zip([1.0, 2.0, 5.0], colours):
+            y = np.median(r['X'][rules.index(rule), alphas.index(a)], 0)
+            ax[1].plot(r['rounds'], y, color=c, lw=1.3, marker=marker, ms=2.6, mew=0, label=name if a == 2.0 else None)
+            if rule == 'fo':
+                ax[1].text(r['rounds'][-1] * 1.3, y[-1], rf'$\alpha={a:g}$', fontsize=6.5, va='center')
+    ax[1].set_xscale('log'), ax[1].set_yscale('log'), ax[1].set_xlim(0.7, 1.6e5), ax[1].set_ylim(2.5e-4, 0.7)
+    log_axis(ax[1].xaxis, [1, 100, 10000], ['1', '$10^2$', '$10^4$']), ax[1].minorticks_off()
+    ax[1].legend(loc='lower left')
+    # (c), (d) local steps and server step size
+    for a, name, x, title, label in ((ax[2], 'local_steps', 'tau', '(c) Local steps', r'$\tau$ ($K\tau$ fixed)'), (ax[3], 'server_step', 'eta', '(d) Server step size', r'$\eta$ ($\eta\beta\tau$ fixed)')):
+        r = load(name)
+        panel(a, title, label, r'$\Vert\nabla F(\theta^k)\Vert^2$')
+        for k, c, marker in zip([7, 4, 0], BLUES[::-1], ('o', 's', 'v')):
+            y = r['X'][list(r['k']).index(k), :, :, 0]
+            a.errorbar(r[x], y.mean(1), yerr=error(y.T), color=c, lw=1.3, marker=marker, ms=2.8, mew=0, elinewidth=0.8, label=f"$n'={k}$")
+        a.set_xscale('log', base=2), a.set_yscale('log'), a.set_ylim(3e-6, 9e-2), a.minorticks_off()
+    log_axis(ax[2].xaxis, [1, 4, 16, 64]), log_axis(ax[3].xaxis, [1, 2, 4, 8, 16])
+    ax[2].legend(loc='center right', bbox_to_anchor=(1.0, 0.36))
+    fig.subplots_adjust(left=0.07, right=0.995, top=0.885, bottom=0.21, wspace=0.52)
+    save(fig, 'fig_theory')
 
 
-def fig_e5():
-    main_style()
-    d = np.load(os.path.join(RES, 'e5.npz'), allow_pickle=True)
-    mt, mc = d['meta_traj'], d['meta_curves']
-    st, sc = d['scratch_traj'], d['scratch_curves']
-    fig, ax = plt.subplots(figsize=(W_MAIN, W_MAIN / 1.28))
-    pos = mt > 0
-    mm, ms = mc.mean(0), mc.std(0)
-    ax.plot(mt[pos], mm[pos], 'D-', color=BLUE, label='meta-init + 1 step')
-    ax.fill_between(mt[pos], (mm - ms)[pos], (mm + ms)[pos], color=BLUE, alpha=0.15, lw=0)
-    ax.axhline(mc[:, 0].mean(), ls='--', color=BLUE, lw=1.0, label='meta-init, zero-shot')  
-    m, sd = sc.mean(0), sc.std(0)
-    ax.plot(st, m, 'o-', color=RED, label='from scratch')
-    ax.fill_between(st, m - sd, m + sd, color=RED, alpha=0.15, lw=0)
-    ax.axhline(float(d['random_ref'][0]), ls=':', color='#bbbbbb') #label='random init'
-    ax.set_xscale('log')
-    ax.set_xlabel('adaptation trajectories')
-    ax.set_ylabel('post-adapt. return')
-    ax.legend(loc='upper left', bbox_to_anchor=(0.0, 1.02), borderaxespad=0.0)
-    ax.set_ylim(top=2.45)
-    _save(fig, 'fig_e5_fewshot')
-    j = int(np.argmax(m >= mc[:, 0].mean())) if np.any(m >= mc[:, 0].mean()) else len(m) - 1
-    print(f"E5: zero-shot return={mc[:,0].mean():.2f}; from-scratch matches it near {int(st[j])} traj.")
+def against_tau(ax, taus, x, m, **options):
+    """Mean and standard error against the number of local steps. x: tau x seed."""
+    colour, marker, style, name = STYLE[m]
+    ax.errorbar(taus, x.mean(1), yerr=error(x.T), color=colour, ls=style, lw=1.3, marker=marker, ms=2.8, mew=0, elinewidth=0.8, label=name, **options)
+    ax.set_xscale('log'), log_axis(ax.xaxis, [1, 5, 20, 80])
 
 
-def fig_e5_success():
-    appendix_style()
-    d = np.load(os.path.join(RES, 'e5.npz'), allow_pickle=True)
-    mt, ms = d['meta_traj'], d['meta_success']
-    st, ss = d['scratch_traj'], d['scratch_success']
-    fig, ax = plt.subplots(figsize=(W_APPX, W_APPX / 1.45))
-    pos = mt > 0
-    mm, msd = ms.mean(0), ms.std(0)
-    ax.plot(mt[pos], mm[pos], 'D-', color=BLUE, label='meta-init + 1 step')
-    ax.fill_between(mt[pos], (mm - msd)[pos], (mm + msd)[pos], color=BLUE, alpha=0.15, lw=0)
-    ax.axhline(ms[:, 0].mean(), ls='--', color=BLUE, lw=1.4, label='meta-init, zero-shot')
-    m, sd = ss.mean(0), ss.std(0)
-    ax.plot(st, m, 'o-', color=RED, label='from scratch (independent)')
-    ax.fill_between(st, m - sd, m + sd, color=RED, alpha=0.15, lw=0)
-    ax.axhline(float(d['random_success'][0]), ls=':', color='#bbbbbb', label='random init')
-    ax.set_xscale('log'); ax.set_ylim(-0.02, 1.02)
-    ax.set_xlabel('adaptation trajectories (held-out agent)')
-    ax.set_ylabel('success rate (reaches goal)')
-    ax.legend(loc='lower right')
-    _save(fig, 'fig_e5_success')
+def comparison():
+    """Gain of the exact variant over FedAvg-PG with tuned step size and local steps."""
+    r, goal = load('scaling'), load('goal_family')
+    populations = {'reward': ('#7B3F9E', 'o', '-', 'reward'), 'transitions': ('#1C8CA8', 's', '-', 'transitions'), 'all': ('#E0457B', '^', '-', 'all three'),
+                   'goals': ('#7A6A00', 'D', (0, (3, 1.2)), 'goal family')}
+    present = lambda name, values: [v for v in values if f'{name}={v}/reward/exact/train/train' in r.files]
+    n, batch, alpha = sorted([8, *present('agents', (4, 16, 32))]), [30, *present('batch', (90, 300))], present('alpha', (5, 10, 20, 50, 100, 200))
+
+    def gain(name, value, base, f, criterion='train'):
+        """Paired differences to FedAvg-PG for every seed. The base setting (n = 8, 30 trajectories, alpha = 20) is stored as alpha=20."""
+        if f == 'goals':
+            get = lambda m: goal[f'{m}/20/both'] if value == base else goal[f'batch={value}/{m}']
+        else:
+            setting = 'alpha=20' if value == base else f'{name}={value}'
+            get = lambda m: r[f'{setting}/{f}/{m}/{criterion}/{criterion}']
+        return (get('exact') - get('fedavg')).mean(1)
+
+    fig, ax = plt.subplots(1, 4, figsize=(6.5, 2.05), sharey=True)
+    for a, title, x, name, values, base, criterion, shown in (
+            (ax[0], '(a) Training agents', 'number of agents $n$', 'agents', n, 8, 'train', ('reward', 'transitions', 'all')),
+            (ax[1], '(b) Unseen agents', 'number of agents $n$', 'agents', n, 8, 'new', ('reward', 'transitions', 'all')),
+            (ax[2], '(c) Batch size', r'trajectories $m_{\mathrm{tot}}$', 'batch', batch, 30, 'train', ('reward', 'transitions', 'all', 'goals')),
+            (ax[3], '(d) Adaptation step size', r'$\alpha$', 'alpha', alpha, 20, 'train', ('reward', 'transitions', 'all'))):
+        panel(a, title, x, 'exact minus FedAvg-PG' if a is ax[0] else '')
+        a.axhline(0, color=INK, lw=0.7)
+        for f in shown:
+            colour, marker, style, text = populations[f]
+            y = np.array([gain(name, v, base, f, criterion) for v in values if f != 'goals' or v == base or f'batch={v}/exact' in goal.files])
+            a.errorbar(values[:len(y)], y.mean(1), yerr=error(y.T), color=colour, lw=1.3, ls=style, marker=marker, ms=3, mew=0, elinewidth=0.8, label=text)
+        a.set_xscale('log'), log_axis(a.xaxis, values)
+    handles, names = ax[2].get_legend_handles_labels()
+    fig.legend(handles, names, loc='lower center', ncols=4, bbox_to_anchor=(0.53, 0.0), columnspacing=2.0, handlelength=2.2)
+    fig.subplots_adjust(left=0.078, right=0.995, top=0.895, bottom=0.275, wspace=0.09)
+    save(fig, 'fig_comparison')
 
 
-def fig_e6_learning():
-    appendix_style()
-    d = np.load(os.path.join(RES, 'e1e2.npz'), allow_pickle=True)
-    fig, ax = plt.subplots(figsize=(W_APPX, W_APPX / 1.45))
-    for v, lab in [('exact', 'exact'), ('fo', 'first-order'), ('fedavg', 'FedAvg-PG')]:
-        _band(ax, d[f'{v}/rounds'], d[f'{v}/Fpost'], COL[v], lab)
-    if 'random_floor' in d.files:
-        ax.axhline(float(d['random_floor'][0]), ls=':', color=GRAY, label='random policy')
-    ax.set_xlabel('communication round $k$')
-    ax.set_ylabel('post-adaptation return $F$')
-    ax.legend(loc='lower right')
-    _save(fig, 'fig_e6_learning')
+def local_steps():
+    """Adapted return against the number of local steps per round, for every population and two adaptation step sizes."""
+    goal, random = load('goal_family'), load('random_populations')
+    taus = json.loads(str(random['config']))['taus']
+    columns = {'goal family': None, 'reward': 'reward', 'transitions': 'transitions', 'all three': 'all'}
+    fig, ax = plt.subplots(2, 4, figsize=(6.5, 2.9), sharex=True)
+    for q, a in enumerate((5, 20)):
+        for j, (title, f) in enumerate(columns.items()):
+            panel(ax[q, j], (title if f is None else f'agents differ in: {title}') if q == 0 else '', r'local steps $\tau$' if q else '', rf'adapted return, $\alpha={a}$' if j == 0 else '')
+            for m in ('fedavg', 'fo', 'exact'):
+                against_tau(ax[q, j], taus, goal[f'{m}/{a}/by_tau'].mean(2) if f is None else random[f'{f}/{m}/{a}/by_tau'][:, :, 0], m)
+    ax[1, 3].legend(loc='lower right')
+    fig.subplots_adjust(left=0.065, right=0.99, top=0.925, bottom=0.135, wspace=0.24, hspace=0.18)
+    save(fig, 'fig_local_steps')
 
 
-def fig_e7_trajectories():
-    appendix_style()
-    d = np.load(os.path.join(RES, 'e7_traj.npz'), allow_pickle=True)
-    goal = d['goal']; gr = float(d['goal_r'])
-    panels = [('before', 'meta-init (before adaptation)', ORANGE),
-              ('after', 'meta-init + 1 step (200 traj)', BLUE),
-              ('scratch', 'from scratch (200 traj)', RED)]
-    fig, axes = plt.subplots(1, 3, figsize=(W_WIDE, W_WIDE / 3.0))
-    for ax, (key, title, color) in zip(axes, panels):
-        P = d[key]
-        reached = 0
-        for tr in P:
-            dist = np.linalg.norm(tr - goal[None, :], axis=1)
-            hit = np.where(dist <= gr)[0]
-            end = hit[0] + 1 if len(hit) else len(tr)   # draw until first reaching the goal
-            if len(hit):
-                reached += 1
-                ax.plot(tr[:end, 0], tr[:end, 1], color=color, alpha=0.6, lw=1.1)
-                ax.scatter([tr[end - 1, 0]], [tr[end - 1, 1]], color=color, s=12, zorder=4)  # reach point
-            else:
-                ax.plot(tr[:, 0], tr[:, 1], color=color, alpha=0.35, lw=0.9, ls=':')  # never reaches
-        ax.scatter(P[:, 0, 0], P[:, 0, 1], c='k', s=10, zorder=3)
-        ax.add_patch(plt.Circle((goal[0], goal[1]), gr, color=GREEN, alpha=0.25, lw=0))
-        ax.scatter([goal[0]], [goal[1]], marker='*', c=GREEN, s=160, zorder=5,
-                   edgecolors='k', linewidths=0.5)
-        ax.set_title(f'{title}\n({reached}/{len(P)} rollouts reach the goal)', fontsize=8.5)
-        ax.set_xlim(-1.05, 1.05); ax.set_ylim(-1.05, 1.05); ax.set_aspect('equal')
-        ax.set_xticks([]); ax.set_yticks([])
-    _save(fig, 'fig_e7_trajectories')
+def learning_curves():
+    """Adapted return and squared meta-gradient norm during training (random populations)."""
+    r = load('learning_curves')
+    families = {'reward': 'reward', 'transitions': 'transitions', 'all': 'all three'}
+    fig, ax = plt.subplots(2, 3, figsize=(6.5, 2.8), sharex=True)
+    for j, (f, title) in enumerate(families.items()):
+        for q, (row, label) in enumerate(((1, 'adapted return'), (2, r'$\Vert\nabla F(\theta^k)\Vert^2$'))):
+            panel(ax[q, j], f'agents differ in: {title}' if q == 0 else '', r'local steps $k\tau$' if q else '', label if j == 0 else '')
+            for m in ('fedavg', 'fo', 'exact'):
+                colour, marker, style, name = STYLE[m]
+                x, k = r[f'{f}/{m}/20'][:, :, row], r[f'{f}/{m}/20/rounds'] * r[f'{f}/{m}/20/tau']
+                ax[q, j].plot(k, x.mean(0), color=colour, lw=1.4, ls=style, marker=marker, ms=2.6, mew=0, label=name)
+                ax[q, j].fill_between(k, x.mean(0) - error(x), x.mean(0) + error(x), color=colour, alpha=0.18, lw=0)
+        ax[1, j].set_yscale('log'), ax[1, j].minorticks_off(), ax[1, j].set_ylim(8e-3, 0.6)
+    ax[0, 0].legend(loc='lower right')
+    fig.subplots_adjust(left=0.075, right=0.99, top=0.925, bottom=0.14, wspace=0.22, hspace=0.18)
+    save(fig, 'fig_learning_curves')
+
 
 if __name__ == '__main__':
-    figs = [('e1', fig_e1), ('e3', fig_e3), ('e4', fig_e4), ('e5_return', fig_e5),
-            ('e5_success', fig_e5_success), ('e6_learning', fig_e6_learning),
-            ('e7_trajectories', fig_e7_trajectories)]
-    for name, fn in figs:
-        try:
-            fn()
-        except FileNotFoundError as e:
-            print(f"  skip {name}: missing data ({os.path.basename(str(e).split()[-1]) if False else e})")      
-    from matplotlib.font_manager import findfont, FontProperties
-    print("text font:", os.path.basename(findfont(FontProperties(family='serif'))))
-    print("figures written to", FIG)
+    options.out.mkdir(parents=True, exist_ok=True)
+    for figure in (theory, comparison, local_steps, learning_curves):
+        figure()

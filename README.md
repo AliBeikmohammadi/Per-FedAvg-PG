@@ -1,117 +1,114 @@
-# Per-FedAvg-PG: Personalized Federated RL via MAML
+# Per-FedAvg-PG
 
-[![ci](https://github.com/AliBeikmohammadi/Per-FedAvg-PG/actions/workflows/ci.yml/badge.svg)](https://github.com/AliBeikmohammadi/Per-FedAvg-PG/actions)
-[![python](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
+[![python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![license](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![arXiv](https://img.shields.io/badge/arXiv-XXXX.XXXXX-b31b1b.svg)](https://arxiv.org/abs/XXXX.XXXXX)
+[![arXiv](https://img.shields.io/badge/arXiv-2609.22833-b31b1b.svg)](https://arxiv.org/abs/2609.22833)
 
-Reference implementation and experiment suite for **Personalized Federated
-Reinforcement Learning via Model-Agnostic Meta-Learning: Convergence of Exact
-and Hessian-Free Meta-Policy Gradients**. The paper studies personalized
-federated RL: a population of agents, each acting in its own MDP, collaborate
-through a server to learn a shared policy *initialization* that becomes good
-for an individual agent after a single local policy-gradient adaptation step.
-We call the method **Per-FedAvg-PG** and prove non-asymptotic convergence
-rates for both an exact and a Hessian-free (first-order) meta-policy-gradient
-variant.
+Personalized federated reinforcement learning with a meta-learned policy initialization.
 
-This repository reproduces every figure and claim in the paper. It's pure
-NumPy + Matplotlib — no GPU, no external services — and every run is seeded
-across 10 seeds for exact reproducibility.
+Agents with different Markov decision processes train a shared policy initialization through a server. Every agent then
+adapts it with one local policy-gradient step. The code compares
 
-<p align="center">
-  <img src="figures/fig_e5_success.png" width="480"><br>
-  <em>Headline result (E5): a first-order meta-initialization transfers to
-  <b>unseen</b> agents at 75% task success zero-shot, rising to ~86% after one
-  adaptation step, and beats independent from-scratch training by ~4–5x at a
-  matched adaptation budget.</em>
-</p>
+* **Per-FedAvg-PG, exact variant**: local steps on the meta-policy gradient, with three estimates of the policy Hessian
+  (plain score-function, causal/DiCE, low-variance curvature/LVC),
+* **Per-FedAvg-PG, first-order variant**: the same without the Hessian,
+* **FedAvg-PG**: local steps on the ordinary policy gradient, followed by the same adaptation step,
+* methods that train an individual policy for each agent: a mixture of a global and a private policy, a shared
+  representation with local output layers, and local training.
 
-## Overview
-
-The experiments are split across two environments, each carrying a distinct
-share of the argument:
-
-* **Tabular** finite gridworlds give the objective `F` and its gradient
-  `grad F` *exactly*, via dynamic programming — no evaluation noise. These
-  isolate claims about the objective, the gradient estimator, and the
-  step-size dependence.
-* **Neural** navigation (a `d≈360`-parameter MLP policy) has weights shared
-  across agents, so it's the only place personalization and transfer can
-  actually happen. It probes what matters in practice: the curvature
-  bottleneck in the exact meta-gradient, and few-shot generalization to
-  agents unseen during training.
-
-## Requirements
-
-* Python 3.9+
-* `numpy>=1.24`, `matplotlib>=3.6` — no GPU required.
+The tasks are navigation on a grid with a tabular policy, and continuous navigation with a neural or a log-linear policy.
+The agents can differ in the rewards, the transitions and the initial distributions.
 
 ## Installation
+
+Python 3.10 or later, no GPU.
 
 ```bash
 git clone https://github.com/AliBeikmohammadi/Per-FedAvg-PG
 cd Per-FedAvg-PG
-pip install -e .          # or: pip install -r requirements.txt
+python -m venv .venv
+source .venv/bin/activate            # Windows: .venv\Scripts\activate
+pip install -r requirements.txt      # with Python 3.10 or 3.11: pip install numpy matplotlib
+pip install ziglang                  # only if there is no C compiler (gcc or clang)
 ```
 
-## Quick start
+The simulation kernel `per_fedavg_pg/fastsim.c` is compiled automatically on first use.
 
-```bash
-make test        # correctness + determinism checks (fast)
-make figures     # regenerate all figures from the committed results/ (seconds)
-make all         # rerun every experiment from scratch, then figures
+## Example
+
+Train a shared initialization for eight agents with different goals, and evaluate it after one adaptation step:
+
+```python
+from per_fedavg_pg import protocol
+from per_fedavg_pg.populations import random_population
+
+agents, unseen = random_population('reward', seed=0)
+theta = protocol.final_policy(agents, 'exact', alpha=20.0, beta=0.3, tau=5, seed=0, trajectories=300)
+before, after = protocol.adapted_returns(agents, theta, alpha=20.0)
+print(f'average return {before.mean():.2f} before and {after.mean():.2f} after the adaptation step')
 ```
 
-Scripts can also be called directly — see `Makefile` and `reproduce.sh`. Each
-`scripts/e*.py` module documents, in its docstring, exactly which experiment
-and which theorem it validates.
+The other methods are `'lvc'` and `'plain'` (exact variant with other Hessian estimates), `'fo'` and `'fedavg'`.
 
 ## Experiments
 
-| Figure | What it shows | Script |
-|--------|-----------|--------|
-| `fig_e1_personalization` | Personalization within a federation (tabular, exact evaluation) | `e1e2_tabular.py` |
-| `fig_e3_alpha` | The adaptation-step-size knob and its `α → 0` recovery of non-personalized FedAvg (tabular) | `e3_alpha.py` |
-| `fig_e4_curvature` | The curvature bottleneck vs. Hessian-batch size `m_h` (neural) | `e4_curvature_neural.py` |
-| `fig_e5_fewshot` | Few-shot adaptation on held-out agents — return (neural) | `e5_fewshot_neural.py` |
-| `fig_e5_success` | Few-shot adaptation on held-out agents — task success (neural), headline result | `e5_fewshot_neural.py` |
-| `fig_e6_learning` | Return vs. communication round (tabular) | `e1e2_tabular.py` |
-| `fig_e7_trajectories` | Held-out rollouts before/after adaptation (neural) | `e7_trajectories_neural.py` |
-
-## Repository structure
-
-```
-per_fedavg_pg/    gridworld.py, neural.py, tasks.py   — the importable library
-scripts/          e1e2_tabular, e3_alpha, e4_curvature_neural,
-                  e5_fewshot_neural, e7_trajectories_neural, make_figures
-results/          committed, merged *.npz — lets figures reproduce without rerunning
-figures/          generated *.pdf + *.png
-run_tests.py, reproduce.sh, Makefile, pyproject.toml, LICENSE, CITATION.cff
+```bash
+python scripts/goal_family.py        # one experiment
+python run_all.py --workers 8        # all experiments, tables and figures (about 12 hours on two CPU cores)
+python scripts/make_tables.py        # tables from the files in results/
+python scripts/make_figures.py       # figures from the files in results/
 ```
 
-## Reproducibility
+The folder `results/` contains the results of all experiments. Use `--out FOLDER` to write new results to another folder.
 
-* Every RNG is seeded. `run_tests.py` checks that repeated seeds give
-  identical results in both environments, and that exact and finite-difference
-  gradients agree to ~1e-8.
-* The committed `results/*.npz` files (five, merged) let `make figures`
-  reproduce every plot exactly, without rerunning any experiment.
-* Each script's `CFG` block holds its exact settings: 10 seeds throughout;
-  `K=80` rounds tabular, `K=150` neural; E4 sweeps the Hessian batch
-  `m_h ∈ {10, 50, 100, 200, 500, 1000}`; E5 sweeps the adaptation batch
-  `{0, 20, 50, 100, 200, 500}` (0 = zero-shot).
-* **Cost note.** The neural E4 sweep scales with `m_h`; the `m_h=1000` chunk
-  at 10 seeds is the expensive one (up to a couple of hours). E4 is chunked
-  (`e4_curvature_neural.py <m_h>`, then `merge`) and resumable, so large-`m_h`
-  chunks can run in parallel or in the background. Everything else — all
-  tabular experiments and figure generation — is fast.
+| Script in `scripts/` | Experiment | Time on two CPU cores |
+|---|---|---|
+| `goal_family.py` | fixed goals: adaptation step size, tuning and batch size | 40 min |
+| `random_populations.py` | random rewards, transitions or initial distributions, all methods | 81 min |
+| `scaling.py` | number of agents, batch size and adaptation step size | 290 min |
+| `new_seeds.py` | two settings of `scaling.py` on additional seeds | 5 min |
+| `learning_curves.py` | returns and meta-gradient norms during training | 1 min |
+| `local_steps.py`, `server_step.py` | number of local steps per round, server step size | 5 min |
+| `inner_bias.py` | bias caused by the sampled adaptation step | 7 min |
+| `stationarity.py` | training without sampling noise | 4 min |
+| `hessian_estimates.py` | bias and variance of the Hessian estimates | 3 min |
+| `navigation.py mlp`, `navigation.py linear` | continuous navigation with a neural or a log-linear policy | 87 min |
+| `large_batches.py mlp`, `large_batches.py linear` | continuous navigation with larger batches | 115 min |
+| `curvature.py` | continuous navigation: batch size of the Hessian estimate | 50 min |
+| `unseen_goals.py` | continuous navigation: adaptation to unseen goals | 7 min |
+
+`new_seeds.py`, `learning_curves.py` and `hessian_estimates.py` use the step sizes that `scaling.py`, `goal_family.py` and
+`random_populations.py` have selected, and read them from the result files.
+
+In the comparisons, all methods use the same total number of local steps, the same number of trajectories per local step and
+the same adaptation step. The step size and the number of local steps per round are tuned for every method on separate seeds
+(`per_fedavg_pg/protocol.py`). All random numbers are seeded, and the results do not depend on the number of processes.
+
+## Structure
+
+```
+per_fedavg_pg/   gridworld.py, neural.py     tasks and policies
+                 populations.py              agents that differ in rewards, transitions and initial distributions
+                 protocol.py, baselines.py   training and evaluation, other personalization methods
+                 fastsim.c, fast.py          simulation kernel in C and its Python interface
+scripts/         experiments, tables and figures
+results/         results of the experiments (*.npz)
+tables/, figures/   output of make_tables.py and make_figures.py
+run_all.py       runs everything
+```
 
 ## Citation
 
-If you use this code, please cite the accompanying paper (see
-[`CITATION.cff`](CITATION.cff)).
+```bibtex
+@article{beikmohammadi2026personalized,
+  title   = {Personalized Federated Reinforcement Learning via Model-Agnostic Meta-Learning: Convergence of Exact and
+             Hessian-Free Meta-Policy Gradients},
+  author  = {Beikmohammadi, Ali and Khirirat, Sarit and Magn{\'u}sson, Sindri},
+  journal = {arXiv preprint arXiv:2609.22833},
+  year    = {2026}
+}
+```
 
 ## License
 
-MIT — see [`LICENSE`](LICENSE).
+MIT, see [`LICENSE`](LICENSE).
